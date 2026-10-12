@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
@@ -77,6 +78,7 @@ abstract class KotlinAbstractTestBuilder<T> {
         String languageVersion = "";
         String jvmTarget = "";
         BtapiRuntime btapi = null;
+        boolean incrementalCompilation = false;
 
         void reset() {
             label = "";
@@ -93,6 +95,7 @@ abstract class KotlinAbstractTestBuilder<T> {
             languageVersion = "";
             jvmTarget = "";
             btapi = null;
+            incrementalCompilation = false;
         }
 
         CompilationTaskInfo build() {
@@ -116,7 +119,8 @@ abstract class KotlinAbstractTestBuilder<T> {
                     removePrivateClassesInAbiJar,
                     false,
                     false,
-                    false);
+                    false,
+                    incrementalCompilation);
         }
     }
 
@@ -146,6 +150,11 @@ abstract class KotlinAbstractTestBuilder<T> {
     abstract T buildTask();
 
     abstract CompilationTaskInfo infoOf(T task);
+
+    /** The digests Bazel would send with the task's work request, by input path. */
+    Map<String, String> inputDigests(T task) {
+        return Collections.emptyMap();
+    }
 
     final String label() {
         return Objects.requireNonNull(label);
@@ -216,7 +225,7 @@ abstract class KotlinAbstractTestBuilder<T> {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (PrintStream outputStream = new PrintStream(out)) {
             return operation.apply(new CompilationTaskContext(infoOf(task), outputStream,
-                    instanceRoot().toAbsolutePath() + File.separator), task);
+                    instanceRoot().toAbsolutePath() + File.separator, inputDigests(task)), task);
         } finally {
             outLines = unmodifiableList(
                     new BufferedReader(new InputStreamReader(new ByteArrayInputStream(out.toByteArray())))
@@ -227,6 +236,11 @@ abstract class KotlinAbstractTestBuilder<T> {
 
     public final void assertFilesExist(DirectoryType dir, String... paths) {
         assertFileExistence(resolved(dir, paths));
+    }
+
+    public final void assertFilesDoNotExist(DirectoryType dir, String... paths) {
+        resolved(dir, paths).forEach(
+                path -> assertWithMessage("file existed: %s", path).that(path.toFile().exists()).isFalse());
     }
 
     final void assertFilesExist(String... paths) {
