@@ -57,14 +57,34 @@ import java.util.concurrent.ConcurrentHashMap
 // Build Tools API runtime (BtapiRuntime).
 private const val JVM_ABI_GEN_PLUGIN_ID = "org.jetbrains.kotlin.jvm.abi"
 private const val KAPT_PLUGIN_ID = "org.jetbrains.kotlin.kapt3"
-private const val JDEPS_GEN_PLUGIN_ID = "io.bazel.kotlin.plugin.jdeps.JDepsGen"
+internal const val JDEPS_GEN_PLUGIN_ID = "io.bazel.kotlin.plugin.jdeps.JDepsGen"
+
+// The placeholders of user plugin options that expand to directories of the action.
+private val ACTION_DIRECTORY_TOKENS =
+  listOf("{generatedClasses}", "{stubs}", "{temp}", "{generatedSources}")
 
 /**
  * Executes JVM compilation tasks through the typed Build Tools API path.
+ *
+ * @param incrementalCompilation keeps the per-target state of tasks that compile incrementally.
  */
 class BtapiTaskExecutor(
   private val btapiClassLoader: ClassLoader,
+  private val incrementalCompilation: IncrementalCompilation,
 ) : JvmTaskExecutor {
+  constructor(btapiClassLoader: ClassLoader) :
+    this(btapiClassLoader, IncrementalCompilation(DEFAULT_INCREMENTAL_COMPILATION_ROOT))
+
+  companion object {
+    /**
+     * Relative to the worker's working directory, the execution root: inside the output tree, so
+     * `bazel clean` discards the state.
+     */
+    @JvmField
+    val DEFAULT_INCREMENTAL_COMPILATION_ROOT: Path =
+      Paths.get("bazel-out", "_kotlin_ic").toAbsolutePath()
+  }
+
   /** api_impl_classpath -> compiler invoker map */
   private val invokers = ConcurrentHashMap<List<String>, CacheEntry>()
 
@@ -247,8 +267,39 @@ class BtapiTaskExecutor(
     compiler: KotlinBtapiCompiler,
     runtime: BtapiRuntime,
     sourceDependencies: Path,
-  ): List<String> =
-    invokeMainCompilation(
+  ): List<String> {
+    if (info.incrementalCompilation) {
+      val blocker = incrementalCompilationBlocker()
+      if (blocker == null) {
+        incrementalCompilation
+          .compile(
+            context,
+            this,
+            runtime,
+            compiler,
+            classpath = computeClasspath(),
+            sourceDependencies = sourceDependencies,
+            plugins = { outputs ->
+              compilerPlugins(runtime, outputs.abiClasses, Paths.get(outputs.sourceDependencies))
+            },
+          ) { invocation ->
+            invokeMainCompilation(
+              context,
+              compiler,
+              sources = invocation.sources,
+              classpath = computeClasspath(),
+              destination = invocation.destination,
+              descriptors = invocation.plugins,
+              incremental = invocation.incrementalCompilation,
+            )
+          }?.let { return it }
+      } else {
+        context.whenTracing {
+          printLines("incremental compilation skipped", listOf(blocker))
+        }
+      }
+    }
+    return invokeMainCompilation(
       context,
       compiler,
       sources = inputs.javaSourcesList + inputs.kotlinSourcesList,
@@ -257,6 +308,43 @@ class BtapiTaskExecutor(
       descriptors = compilerPlugins(runtime, directories.abiClasses, sourceDependencies),
       incremental = null,
     )
+  }
+
+  /**
+   * Why the task cannot compile incrementally, or null if it can. Incremental compilation needs the
+   * compiled classes of every source, and only supports plugins whose outputs are classes: other
+   * per-action outputs would only cover the recompiled sources.
+   */
+  private fun JvmCompilationTask.incrementalCompilationBlocker(): String? {
+    val kaptRuns =
+      (inputs.processorsList.isNotEmpty() || inputs.stubsPluginClasspathList.isNotEmpty()) &&
+        inputs.kotlinSourcesList.isNotEmpty() &&
+        outputs.generatedClassJar.isNotEmpty()
+    val pluginWithActionOutputs =
+      inputs.pluginsList.firstOrNull { plugin ->
+        PluginPhase.PLUGIN_PHASE_COMPILE in plugin.phasesList &&
+          plugin.optionsList.any { option ->
+            ACTION_DIRECTORY_TOKENS.any { it in option.value }
+          }
+      }
+    return when {
+      outputs.jar.isEmpty() -> {
+        "the target compiles an ABI jar only"
+      }
+
+      kaptRuns -> {
+        "annotation processing with kapt"
+      }
+
+      pluginWithActionOutputs != null -> {
+        "the compiler plugin ${pluginWithActionOutputs.id} writes to the action's directories"
+      }
+
+      else -> {
+        null
+      }
+    }
+  }
 
   /**
    * The compiler plugins of the main compilation.
