@@ -48,6 +48,52 @@ class SourceDependenciesTest {
   }
 
   @Test
+  fun `a write replaces the records the file had`() {
+    val file = Files.createTempDirectory("SourceDependenciesTest").resolve("source_deps")
+    SourceDependenciesFile.append(
+      file,
+      mapOf(
+        "" to SourceDependencies(setOf("a.jar"), emptySet()),
+        "/src/A.kt" to SourceDependencies(setOf("a.jar"), emptySet()),
+      ),
+    )
+    val dependencies =
+      mapOf(
+        "" to SourceDependencies(setOf("b.jar"), emptySet()),
+        "/src/B.kt" to SourceDependencies(setOf("b.jar"), setOf("c.jar")),
+      )
+
+    SourceDependenciesFile.write(file, dependencies)
+
+    assertThat(SourceDependenciesFile.read(file)).isEqualTo(dependencies)
+  }
+
+  @Test
+  fun `a record appended after a write replaces the written one`() {
+    val file = Files.createTempDirectory("SourceDependenciesTest").resolve("source_deps")
+    SourceDependenciesFile.write(
+      file,
+      mapOf(
+        "/src/A.kt" to SourceDependencies(setOf("a.jar"), emptySet()),
+        "/src/B.kt" to SourceDependencies(setOf("b.jar"), emptySet()),
+      ),
+    )
+
+    SourceDependenciesFile.append(
+      file,
+      mapOf("/src/A.kt" to SourceDependencies(setOf("c.jar"), emptySet())),
+    )
+
+    assertThat(SourceDependenciesFile.read(file))
+      .containsExactly(
+        "/src/A.kt",
+        SourceDependencies(setOf("c.jar"), emptySet()),
+        "/src/B.kt",
+        SourceDependencies(setOf("b.jar"), emptySet()),
+      )
+  }
+
+  @Test
   fun `an appended record replaces the source's earlier records and keeps the others`() {
     val file = Files.createTempDirectory("SourceDependenciesTest").resolve("source_deps")
     SourceDependenciesFile.append(
