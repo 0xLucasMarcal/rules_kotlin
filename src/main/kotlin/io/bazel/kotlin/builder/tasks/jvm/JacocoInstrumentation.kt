@@ -40,6 +40,22 @@ internal fun JvmCompilationTask.createCoverageInstrumentedJar() {
   // whole family of classes sharing an inline-defining class's root name (everything up to the
   // first '$') must stay uninstrumented too, not just the class that literally declares the
   // inline function.
+  //
+  // A related but distinct case isn't covered by that exclusion. When an inlined function's
+  // Kotlin lambda parameter is passed on to a Java method typed with a functional interface
+  // (e.g. `ConcurrentHashMap.computeIfAbsent`'s `java.util.function.Function` — this is exactly
+  // what core-logging's SlowLogger.throttle does), kotlinc can't fully erase the SAM conversion
+  // away the way it does for a plain Kotlin function type, so it synthesizes an adapter class
+  // directly in the *caller's* own output at every call site, named
+  // `Caller$inlined$sam$i$<samInterface>$N.class`. This is a target from a completely different
+  // source file than the one declaring the inline function, so `inlineDefiningRoots` (computed
+  // per-target from that target's own compiled output) can never poison it — the caller doesn't
+  // define an inline function itself, it only calls one defined elsewhere. Coverage runs that
+  // instrument both the defining target and one of its many callers under one Bazel invocation
+  // hit JaCoCo's "Cannot process instrumented class ...: Please supply original non-instrumented
+  // classes" on exactly this adapter class; reproduced against three unrelated caller classes
+  // across three unrelated target graphs, all calling inline members of core-logging's
+  // SlowLogger/Logger. See isInlinedSamAdapter below.
   val inlineDefiningRoots = inlineDefiningRootNames(classRoots)
 
   classRoots.forEach {
@@ -94,6 +110,14 @@ private fun inlineDefiningRootNames(roots: List<Path>): Set<String> {
   return poisonedRoots
 }
 
+// kotlinc's fixed naming scheme for a SAM-conversion adapter synthesized at an inline call
+// site (as opposed to `$sam$i$`, used for a SAM conversion that isn't part of inlining). See
+// the call site in `instrumentRecursively` for why these can't be poisoned by root name.
+private const val INLINED_SAM_ADAPTER_MARKER = "\$inlined\$sam\$i\$"
+
+private fun isInlinedSamAdapter(fileName: String): Boolean =
+  fileName.contains(INLINED_SAM_ADAPTER_MARKER)
+
 /** The portion of a relative class file path up to (excluding) the first nested-class '$'. */
 private fun rootClassName(relativeClassFilePath: String): String {
   val withoutExtension = relativeClassFilePath.removeSuffix(".class")
@@ -118,6 +142,10 @@ private fun instrumentRecursively(
         }
 
         if (rootClassName(root.relativize(file).toString()) in inlineDefiningRoots) {
+          return FileVisitResult.CONTINUE
+        }
+
+        if (isInlinedSamAdapter(file.fileName.toString())) {
           return FileVisitResult.CONTINUE
         }
 
