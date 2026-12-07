@@ -55,6 +55,18 @@ bazel_dep(name = "bazel_worker_java", version = "0.0.11")
 bazel_dep(name = "buildifier_prebuilt", version = "10.1.0", dev_dependency = True)
 bazel_dep(name = "rules_multirun", version = "0.14.0", dev_dependency = True)
 
+# kotlin-metadata-jvm for the JaCoCo inline-function exclusion. Upstream moved this
+# artifact out of kotlin_rules_maven (into the dev-only test repo), so it is pinned here
+# directly, following the same http_file pattern as the build-tools jars.
+jacoco_metadata_jar = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+jacoco_metadata_jar(
+    name = "kotlin_metadata_jvm_for_jacoco",
+    downloaded_file_path = "kotlin-metadata-jvm-2.4.21.jar",
+    sha256 = "848e8db928d4265c0302ddb95544eb127b52b0be13bd724b31dbee6bc16d8223",
+    url = "https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-metadata-jvm/2.4.21/kotlin-metadata-jvm-2.4.21.jar",
+)
+
 rules_java_toolchains = use_extension("@rules_java//java:extensions.bzl", "toolchains")
 use_repo(rules_java_toolchains, "remote_java_tools")
 
