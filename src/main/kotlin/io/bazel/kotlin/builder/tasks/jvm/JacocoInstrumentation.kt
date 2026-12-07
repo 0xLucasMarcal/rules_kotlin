@@ -5,6 +5,10 @@ import io.bazel.kotlin.builder.utils.jars.JarCreator
 import io.bazel.kotlin.model.JvmCompilationTask
 import org.jacoco.core.instr.Instrumenter
 import org.jacoco.core.runtime.OfflineInstrumentationAccessGenerator
+import org.objectweb.asm.AnnotationVisitor
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.Opcodes
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
@@ -12,20 +16,35 @@ import java.nio.file.Paths
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
+import kotlin.metadata.KmFunction
+import kotlin.metadata.KmProperty
+import kotlin.metadata.isInline
+import kotlin.metadata.jvm.KotlinClassMetadata
 
 internal fun JvmCompilationTask.createCoverageInstrumentedJar() {
   val instrumentedClassesDirectory = Paths.get(directories.coverageMetadataClasses)
   Files.createDirectories(instrumentedClassesDirectory)
 
   val instr = Instrumenter(OfflineInstrumentationAccessGenerator())
+  val classRoots =
+    listOf(directories.classes, directories.javaClasses, directories.generatedClasses)
+      .map { Paths.get(it) }
 
-  instrumentRecursively(instr, instrumentedClassesDirectory, Paths.get(directories.classes))
-  instrumentRecursively(instr, instrumentedClassesDirectory, Paths.get(directories.javaClasses))
-  instrumentRecursively(
-    instr,
-    instrumentedClassesDirectory,
-    Paths.get(directories.generatedClasses),
-  )
+  // JaCoCo instruments classes in place, so an instrumented inline function body would end up
+  // in the artifact that downstream targets compile against, and kotlinc crashes generating
+  // code for any call site that inlines it (illegal $jacocoData LDC / inaccessible $jacocoInit;
+  // see https://github.com/bazelbuild/rules_kotlin/issues/509 and
+  // https://github.com/jacoco/jacoco/issues/1856). A lambda or anonymous object declared inside
+  // an inline function compiles to its own top-level-looking class (e.g.
+  // `FileKt$inlineFun$1.class`) that travels with the inline function body to call sites, so the
+  // whole family of classes sharing an inline-defining class's root name (everything up to the
+  // first '$') must stay uninstrumented too, not just the class that literally declares the
+  // inline function.
+  val inlineDefiningRoots = inlineDefiningRootNames(classRoots)
+
+  classRoots.forEach {
+    instrumentRecursively(instr, instrumentedClassesDirectory, it, inlineDefiningRoots)
+  }
 
   val pathsForCoverage =
     instrumentedClassesDirectory.resolve(
@@ -50,10 +69,43 @@ internal fun JvmCompilationTask.createCoverageInstrumentedJar() {
   }
 }
 
+private fun inlineDefiningRootNames(roots: List<Path>): Set<String> {
+  val poisonedRoots = mutableSetOf<String>()
+  for (root in roots) {
+    if (!Files.isDirectory(root)) {
+      continue
+    }
+    val visitor =
+      object : SimpleFileVisitor<Path>() {
+        override fun visitFile(
+          file: Path,
+          attrs: BasicFileAttributes,
+        ): FileVisitResult {
+          if (file.toFile().extension == "class" &&
+            definesInlineFunction(Files.readAllBytes(file))
+          ) {
+            poisonedRoots += rootClassName(root.relativize(file).toString())
+          }
+          return FileVisitResult.CONTINUE
+        }
+      }
+    Files.walkFileTree(root, visitor)
+  }
+  return poisonedRoots
+}
+
+/** The portion of a relative class file path up to (excluding) the first nested-class '$'. */
+private fun rootClassName(relativeClassFilePath: String): String {
+  val withoutExtension = relativeClassFilePath.removeSuffix(".class")
+  val dollarIndex = withoutExtension.indexOf('$')
+  return if (dollarIndex >= 0) withoutExtension.substring(0, dollarIndex) else withoutExtension
+}
+
 private fun instrumentRecursively(
   instr: Instrumenter,
   metadataDir: Path,
   root: Path,
+  inlineDefiningRoots: Set<String>,
 ) {
   val visitor =
     object : SimpleFileVisitor<Path>() {
@@ -62,6 +114,10 @@ private fun instrumentRecursively(
         attrs: BasicFileAttributes,
       ): FileVisitResult {
         if (file.toFile().extension != "class") {
+          return FileVisitResult.CONTINUE
+        }
+
+        if (rootClassName(root.relativize(file).toString()) in inlineDefiningRoots) {
           return FileVisitResult.CONTINUE
         }
 
@@ -84,4 +140,120 @@ private fun instrumentRecursively(
       }
     }
   Files.walkFileTree(root, visitor)
+}
+
+private const val KOTLIN_METADATA_DESCRIPTOR = "Lkotlin/Metadata;"
+
+private fun definesInlineFunction(classBytes: ByteArray): Boolean =
+  try {
+    val metadataAnnotation = readKotlinMetadataAnnotation(classBytes)
+    if (metadataAnnotation == null) {
+      false
+    } else {
+      when (val metadata = KotlinClassMetadata.readLenient(metadataAnnotation)) {
+        is KotlinClassMetadata.Class -> {
+          hasInlineFunction(metadata.kmClass.functions) ||
+            hasInlineAccessor(metadata.kmClass.properties)
+        }
+
+        is KotlinClassMetadata.FileFacade -> {
+          hasInlineFunction(metadata.kmPackage.functions) ||
+            hasInlineAccessor(metadata.kmPackage.properties)
+        }
+
+        is KotlinClassMetadata.MultiFileClassPart -> {
+          hasInlineFunction(metadata.kmPackage.functions) ||
+            hasInlineAccessor(metadata.kmPackage.properties)
+        }
+
+        else -> {
+          false
+        }
+      }
+    }
+  } catch (e: Exception) {
+    // Fall back to instrumenting as before if this particular class's metadata can't be parsed.
+    false
+  }
+
+private fun hasInlineFunction(functions: List<KmFunction>): Boolean = functions.any { it.isInline }
+
+private fun hasInlineAccessor(properties: List<KmProperty>): Boolean =
+  properties.any { it.getter.isInline || it.setter?.isInline == true }
+
+/**
+ * Reads the raw `@kotlin.Metadata` annotation off a compiled class file without loading the
+ * class, by scanning its bytecode with ASM. Returns null for non-Kotlin (e.g. Java) classes.
+ */
+private fun readKotlinMetadataAnnotation(classBytes: ByteArray): Metadata? {
+  var kind: Int? = null
+  var metadataVersion = IntArray(0)
+  var data1 = emptyArray<String>()
+  var data2 = emptyArray<String>()
+  var extraString = ""
+  var packageName = ""
+  var extraInt = 0
+
+  val classVisitor =
+    object : ClassVisitor(Opcodes.ASM9) {
+      override fun visitAnnotation(
+        descriptor: String,
+        visible: Boolean,
+      ): AnnotationVisitor? {
+        if (descriptor != KOTLIN_METADATA_DESCRIPTOR) {
+          return null
+        }
+        return object : AnnotationVisitor(Opcodes.ASM9) {
+          override fun visit(
+            name: String,
+            value: Any,
+          ) {
+            // Primitive-array annotation elements (like the int[] "mv") are delivered here as a
+            // single value, not via visitArray, which is only used for object-typed arrays.
+            when (name) {
+              "k" -> kind = value as Int
+              "mv" -> metadataVersion = value as IntArray
+              "xs" -> extraString = value as String
+              "pn" -> packageName = value as String
+              "xi" -> extraInt = value as Int
+            }
+          }
+
+          override fun visitArray(name: String): AnnotationVisitor {
+            val values = mutableListOf<Any>()
+            return object : AnnotationVisitor(Opcodes.ASM9) {
+              override fun visit(
+                name: String?,
+                value: Any,
+              ) {
+                values.add(value)
+              }
+
+              override fun visitEnd() {
+                when (name) {
+                  "d1" -> data1 = values.map { it as String }.toTypedArray()
+                  "d2" -> data2 = values.map { it as String }.toTypedArray()
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+  ClassReader(classBytes).accept(
+    classVisitor,
+    ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES,
+  )
+
+  val resolvedKind = kind ?: return null
+  return Metadata(
+    kind = resolvedKind,
+    metadataVersion = metadataVersion,
+    data1 = data1,
+    data2 = data2,
+    extraString = extraString,
+    packageName = packageName,
+    extraInt = extraInt,
+  )
 }
