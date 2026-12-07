@@ -87,6 +87,26 @@ def _deps_artifacts(toolchains, targets):
         return depset()
     return depset([t[JavaInfo].outputs.jdeps for t in targets if JavaInfo in t and t[JavaInfo].outputs.jdeps])
 
+_STRICT_KOTLIN_DEPS_VALUES = {
+    "off": True,
+    "warn": True,
+    "error": True,
+}
+
+def _strict_kotlin_deps(ctx, toolchains):
+    """Toolchain strict-deps level, overridden by a kt_strict_kotlin_deps= tag; external repos stay on warn."""
+    value = toolchains.kt.experimental_strict_kotlin_deps
+    prefix = "kt_strict_kotlin_deps="
+    for tag in ctx.attr.tags:
+        if tag.startswith(prefix):
+            candidate = tag[len(prefix):]
+            if candidate not in _STRICT_KOTLIN_DEPS_VALUES:
+                fail("kt_strict_kotlin_deps tag must be off, warn, or error; got %s" % candidate)
+            return candidate
+    if ctx.label.workspace_name and value == "error":
+        return "warn"
+    return value
+
 def _partitioned_srcs(srcs):
     """Creates a struct of srcs sorted by extension. Fails if there are no sources."""
     kt_srcs = []
@@ -731,7 +751,7 @@ def _run_kt_builder_action(
             compile_deps.associate_jars,
         ]),
     )
-    args.add("--strict_kotlin_deps", toolchains.kt.experimental_strict_kotlin_deps)
+    args.add("--strict_kotlin_deps", _strict_kotlin_deps(ctx, toolchains))
     args.add_all("--classpath", compile_deps.compile_jars)
     args.add("--reduced_classpath_mode", toolchains.kt.experimental_reduce_classpath_mode)
 
@@ -1140,7 +1160,7 @@ def _run_remaining_compile(prep, kapt_result, ksp_result):
             plugins = _plugin_mappers.targets_to_annotation_processors_java_plugin_info(ctx.attr.plugins) + [ctx.attr._java_plugins[JavaPluginInfo]],
             javac_opts = javac_opts,
             neverlink = getattr(ctx.attr, "neverlink", False),
-            strict_deps = toolchains.kt.experimental_strict_kotlin_deps,
+            strict_deps = _strict_kotlin_deps(ctx, toolchains),
         )
         ap_generated_src_jar = java_info.annotation_processing.source_jar
         java_outputs = java_info.java_outputs if hasattr(java_info, "java_outputs") else java_info.outputs.jars
