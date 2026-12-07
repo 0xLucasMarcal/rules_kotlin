@@ -55,6 +55,7 @@ load(
 load(
     "//kotlin/internal/jvm:plugins.bzl",
     "is_ksp_processor_generating_java",
+    "is_ksp_processor_generating_sources",
     _plugin_mappers = "mappers",
 )
 load(
@@ -529,7 +530,8 @@ def _run_ksp_builder_actions(
         srcs,
         compile_deps,
         transitive_runtime_jars,
-        ksp_options = {}):
+        ksp_options = {},
+        expect_no_generated_sources = False):
     """Runs KSP2 via a dedicated KSP2 worker.
 
     The worker handles all staging, KSP2 execution, and output packaging internally.
@@ -597,6 +599,12 @@ def _run_ksp_builder_actions(
     # Toolchain-level KSP2 configuration
     if toolchains.kt.experimental_ksp2_psi_resolution:
         args.add("--experimental_psi_resolution", "true")
+
+    # Every processor on this target declared generates_sources = False, so the generated source
+    # jar is not compiled. Have the worker fail loudly if a processor emits sources anyway, rather
+    # than let them silently disappear from the compilation.
+    if expect_no_generated_sources:
+        args.add("--expect_no_generated_sources", "true")
 
     # Run KSP2 via dedicated worker (separate from kotlinc worker)
     # Single action: staging + KSP2 + packaging all happen in the worker
@@ -917,12 +925,17 @@ def _prepare_compile_inputs(
     )
 
 def _phase_ksp(prep):
-    """Runs the KSP compile phase; returns struct(ksp_generated_src_jar, ksp_generated_class_jar), fields None (not omitted) when inactive."""
+    """Runs the KSP compile phase; returns struct(ksp_generated_src_jar, ksp_generated_class_jar, ksp_generates_sources), fields None (not omitted) when inactive."""
     if not (prep.has_kt_sources and prep.ksp_annotation_processors):
         return struct(
             ksp_generated_src_jar = None,
             ksp_generated_class_jar = None,
+            ksp_generates_sources = None,
         )
+
+    # Processors can be attached through plugins or exported through deps; consider both, to
+    # match how ksp_annotation_processors itself is collected.
+    ksp_generates_sources = is_ksp_processor_generating_sources(prep.ctx.attr.plugins + prep.ctx.attr.deps)
     ksp_outputs = _run_ksp_builder_actions(
         prep.ctx,
         toolchains = prep.toolchains,
@@ -930,10 +943,12 @@ def _phase_ksp(prep):
         compile_deps = prep.compile_deps,
         transitive_runtime_jars = prep.ksp_transitive_runtime_jars,
         ksp_options = prep.ksp_options,
+        expect_no_generated_sources = not ksp_generates_sources,
     )
     return struct(
         ksp_generated_src_jar = ksp_outputs.ksp_generated_src_jar,
         ksp_generated_class_jar = ksp_outputs.ksp_generated_class_jar,
+        ksp_generates_sources = ksp_generates_sources,
     )
 
 def _phase_kapt(prep):
@@ -990,7 +1005,17 @@ def _run_remaining_compile(prep, kapt_result, ksp_result):
     )] if kapt_result.kapt_generated_stub_jar else []
     kapt_out = [kapt_result.kapt_generated_class_jar] if kapt_result.kapt_generated_class_jar else []
 
+    # Always surface the generated source jar to callers (JavaInfo's generated source jar,
+    # additional_generated_source_jars) so it stays paired with the generated class jar for
+    # IDE/BSP tooling, even when it's excluded from the compiler's inputs below.
     generated_ksp_src_jars = [ksp_result.ksp_generated_src_jar] if ksp_result.ksp_generated_src_jar else []
+
+    # Feeding the generated source jar to the compiler is what forces KSP to finish before
+    # compilation starts. Resource-only processors generate nothing to compile, so keep it out
+    # of the compile-time list to let the two actions run concurrently. The generated resources
+    # still reach the final jar through the generated class jar. A replacement KSP stage that
+    # does not report the field keeps the safe default and compiles its sources.
+    generated_ksp_src_jars_for_compile = generated_ksp_src_jars if getattr(ksp_result, "ksp_generates_sources", True) else []
     ksp_out = [ksp_result.ksp_generated_class_jar] if ksp_result.ksp_generated_class_jar else []
     ksp_generated_src_jar = ksp_result.ksp_generated_src_jar
 
@@ -1026,7 +1051,7 @@ def _run_remaining_compile(prep, kapt_result, ksp_result):
             rule_kind = rule_kind,
             toolchains = toolchains,
             srcs = srcs,
-            generated_src_jars = generated_kapt_src_jars + generated_ksp_src_jars,
+            generated_src_jars = generated_kapt_src_jars + generated_ksp_src_jars_for_compile,
             compile_deps = compile_deps,
             deps_artifacts = deps_artifacts,
             annotation_processors = [],

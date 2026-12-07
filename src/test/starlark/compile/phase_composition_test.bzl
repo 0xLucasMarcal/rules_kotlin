@@ -223,10 +223,12 @@ def _phase_ksp_stable_shape_when_gate_unmet_test_impl(ctx):
     no_kt_sources = _compile.phase_ksp(struct(has_kt_sources = False, ksp_annotation_processors = ["placeholder"]))
     asserts.equals(env, None, no_kt_sources.ksp_generated_src_jar)
     asserts.equals(env, None, no_kt_sources.ksp_generated_class_jar)
+    asserts.equals(env, None, no_kt_sources.ksp_generates_sources)
 
     no_ksp_annotation_processors = _compile.phase_ksp(struct(has_kt_sources = True, ksp_annotation_processors = []))
     asserts.equals(env, None, no_ksp_annotation_processors.ksp_generated_src_jar)
     asserts.equals(env, None, no_ksp_annotation_processors.ksp_generated_class_jar)
+    asserts.equals(env, None, no_ksp_annotation_processors.ksp_generates_sources)
 
     return unittest.end(env)
 

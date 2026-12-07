@@ -34,6 +34,25 @@ def is_ksp_processor_generating_java(targets):
                 return True
     return False
 
+def is_ksp_processor_generating_sources(targets):
+    """Whether any KSP plugin among targets emits sources that must be compiled.
+
+    Defaults to True for any plugin that does not declare generates_sources, so an
+    unannotated plugin never loses its generated sources. Only when every KSP plugin
+    on a target opts out is the generated source jar detached from compilation.
+
+    Args:
+        targets: the targets to inspect, typically a rule's plugins and deps.
+
+    Returns:
+        True when any KSP plugin among targets may emit sources.
+    """
+    for t in targets:
+        if _KspPluginInfo in t:
+            if getattr(t[_KspPluginInfo], "generates_sources", True):
+                return True
+    return False
+
 # Mapping functions for args.add_all.
 # These preserve the transitive depsets until needed.
 def _kt_plugin_to_processor(processor):

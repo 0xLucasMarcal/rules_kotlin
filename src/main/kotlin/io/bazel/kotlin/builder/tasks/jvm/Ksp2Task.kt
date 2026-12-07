@@ -91,7 +91,11 @@ class Ksp2Task(
       JDK_HOME("--jdk_home"),
       KSP_OPTIONS("--ksp_options"),
       EXPERIMENTAL_PSI_RESOLUTION("--experimental_psi_resolution"),
+      EXPECT_NO_GENERATED_SOURCES("--expect_no_generated_sources"),
     }
+
+    /** How many offending paths to name before truncating the guard's error message. */
+    private const val MAX_REPORTED_UNEXPECTED_SOURCES = 10
 
     fun parseKspOptions(entries: List<String>): Map<String, String> =
       entries.associate { entry ->
@@ -176,6 +180,8 @@ class Ksp2Task(
     val processorOptions = parseKspOptions(argMap.optional(Ksp2Flags.KSP_OPTIONS) ?: emptyList())
     val experimentalPsiResolution =
       argMap.optionalSingle(Ksp2Flags.EXPERIMENTAL_PSI_RESOLUTION)?.toBoolean() ?: false
+    val expectNoGeneratedSources =
+      argMap.optionalSingle(Ksp2Flags.EXPECT_NO_GENERATED_SOURCES)?.toBoolean() ?: false
     val generatedSourcesOutput = argMap.mandatorySingle(Ksp2Flags.GENERATED_SOURCES_OUTPUT)
     val generatedClassesOutput = argMap.mandatorySingle(Ksp2Flags.GENERATED_CLASSES_OUTPUT)
 
@@ -217,8 +223,40 @@ class Ksp2Task(
         )
       if (code != 0) {
         taskContext.error { "KSP2 failed with exit code: $code" }
+        return code
       }
-      return code
+
+      // The caller detached the generated source jar from compilation because every processor on
+      // this target claims to emit resources only. Sources produced here would never be compiled,
+      // so fail the action instead of dropping them silently.
+      if (expectNoGeneratedSources) {
+        val unexpectedSources =
+          listRelativeRegularFiles(directories.kotlinOutput) +
+            listRelativeRegularFiles(directories.javaOutput)
+        if (unexpectedSources.isNotEmpty()) {
+          taskContext.error {
+            buildString {
+              append("KSP for module '$moduleName' generated ${unexpectedSources.size} source ")
+              append("file(s), but every kt_ksp_plugin applied to this target declares ")
+              append("generates_sources = False:\n")
+              unexpectedSources.sorted().take(MAX_REPORTED_UNEXPECTED_SOURCES).forEach {
+                append("  $it\n")
+              }
+              if (unexpectedSources.size > MAX_REPORTED_UNEXPECTED_SOURCES) {
+                append(
+                  "  ... and ${unexpectedSources.size - MAX_REPORTED_UNEXPECTED_SOURCES} more\n",
+                )
+              }
+              append(
+                "Set generates_sources = True on the kt_ksp_plugin that emits these sources, " +
+                  "otherwise they are excluded from compilation.",
+              )
+            }
+          }
+          return 1
+        }
+      }
+      return 0
     }
 
     fun packageOutputs(directories: Ksp2IncrementalProcessing.Directories) {
@@ -251,6 +289,7 @@ class Ksp2Task(
                 "api_version=${argMap.optionalSingle(Ksp2Flags.API_VERSION)}",
                 "jdk_home=${argMap.optionalSingle(Ksp2Flags.JDK_HOME)}",
                 "psi_resolution=$experimentalPsiResolution",
+                "expect_no_generated_sources=$expectNoGeneratedSources",
               ),
           inputDigests = taskContext.inputDigests,
         )
@@ -371,6 +410,21 @@ class Ksp2Task(
         // Ignore cleanup errors
       }
     }
+  }
+
+  /** Paths of every regular file under [dir], relative to [dir]. Empty when [dir] is absent. */
+  private fun listRelativeRegularFiles(dir: Path): List<String> {
+    if (!Files.exists(dir)) return emptyList()
+
+    val files = mutableListOf<String>()
+    Files.walk(dir).use { stream ->
+      stream.forEach { path ->
+        if (Files.isRegularFile(path)) {
+          files.add(dir.relativize(path).toString().replace('\\', '/'))
+        }
+      }
+    }
+    return files
   }
 
   /**

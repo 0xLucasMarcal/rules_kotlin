@@ -43,6 +43,9 @@ KspPluginInfo = provider(
     doc = "Describes a KSP plugin: its Java plugins, processor options and Java-generation flag.",
     fields = {
         "generates_java": "Runs Java compilation action for this plugin",
+        "generates_sources": "Whether this plugin emits Kotlin/Java sources that must be compiled. " +
+                             "When False for every KSP plugin on a target, the generated source jar is " +
+                             "not fed to the compiler, letting KSP and compilation run concurrently.",
         "options": "Dict of processor options (key-value strings) passed to KSP via environment.options",
         "plugins": "List of JavaPluginInfo providers for the plugins to run with KSP",
     },

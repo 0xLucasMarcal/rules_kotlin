@@ -206,6 +206,7 @@ def kt_ksp_plugin_impl(ctx):
                 ),
             ],
             generates_java = ctx.attr.generates_java,
+            generates_sources = ctx.attr.generates_sources,
             options = ctx.attr.options,
         ),
     ]
@@ -367,6 +368,21 @@ kt_jvm_library(
         "generates_java": attr.bool(
             doc = """Runs Java compilation action for plugin generating Java output.""",
             default = False,
+        ),
+        "generates_sources": attr.bool(
+            doc = """Whether this processor emits Kotlin/Java sources that the target's own code compiles
+            against. Defaults to True, which is always safe.
+
+            Set to False only for processors that emit resources exclusively (e.g. a file under
+            META-INF). When every KSP plugin on a target is marked False, the generated source jar is
+            not passed to the compiler, so Bazel can schedule the KSP and compile actions concurrently
+            instead of serially. Generated resources still reach the final jar via the generated
+            classes jar.
+
+            Marking a source-generating processor False would silently drop its output from
+            compilation, so the KSP worker verifies no sources were emitted and fails the action
+            otherwise.""",
+            default = True,
         ),
         "options": attr.string_dict(
             doc = """Processor options passed to the KSP processor via SymbolProcessorEnvironment.options.
