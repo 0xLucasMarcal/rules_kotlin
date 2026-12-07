@@ -41,7 +41,9 @@ java_library(
     exports = _COMMON_DEPS,
     runtime_deps = [
         "//kotlin/compiler:kotlin-stdlib",
+        "//src/main/kotlin/io/bazel/kotlin/builder/tasks:kotlin_metadata_jvm_for_jacoco",
         "@bazel_tools//tools/jdk:JacocoCoverage",
+        "@kotlin_rules_maven//:org_ow2_asm_asm",
     ],
     deps = _COMMON_DEPS + [
         "//kotlin/compiler:kotlin-reflect",
