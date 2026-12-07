@@ -188,7 +188,9 @@ _btapi_impl_version_tag = tag_class(
     attrs = {
         "annotation_processing_sha256": attr.string(mandatory = True),
         "build_tools_impl_sha256": attr.string(mandatory = True),
+        "build_tools_cri_impl_sha256": attr.string(mandatory = True),
         "compiler_sha256": attr.string(mandatory = True),
+        "compiler_runner_sha256": attr.string(mandatory = True),
         "daemon_client_sha256": attr.string(mandatory = True),
         "jvm_abi_gen_sha256": attr.string(mandatory = True),
         "name": attr.string(mandatory = True, doc = "The repository name."),

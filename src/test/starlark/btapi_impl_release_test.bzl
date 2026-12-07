@@ -14,7 +14,9 @@ load("//src/main/starlark/core/repositories:versions.bzl", "versions")
 # The artifacts a record names: record field, Maven artifact id.
 _ARTIFACTS = [
     ("build_tools_impl", "kotlin-build-tools-impl"),
+    ("build_tools_cri_impl", "kotlin-build-tools-cri-impl"),
     ("compiler", "kotlin-compiler-embeddable"),
+    ("compiler_runner", "kotlin-compiler-runner"),
     ("annotation_processing", "kotlin-annotation-processing-embeddable"),
     ("jvm_abi_gen", "jvm-abi-gen"),
     ("stdlib", "kotlin-stdlib"),
@@ -26,7 +28,9 @@ _ARTIFACTS = [
 
 _CHECKSUMS = {
     "annotation_processing_sha256": "kaptsha",
+    "build_tools_cri_impl_sha256": "crisha",
     "build_tools_impl_sha256": "implsha",
+    "compiler_runner_sha256": "runnersha",
     "compiler_sha256": "compilersha",
     "daemon_client_sha256": "daemonsha",
     "jvm_abi_gen_sha256": "abisha",
@@ -87,7 +91,7 @@ def _build_file_declares_the_runtime_test(ctx):
     asserts.true(env, 'compiler = [":kotlin-compiler-embeddable.jar"]' in build_file, build_file)
     asserts.true(env, 'kapt = [":kotlin-annotation-processing-embeddable.jar"]' in build_file, build_file)
     asserts.true(env, 'jvm_abi_gen = [":jvm-abi-gen.jar"]' in build_file, build_file)
-    asserts.true(env, 'libraries = [":kotlin-daemon-client.jar", ":kotlin-stdlib.jar", ":kotlin-reflect.jar", ":kotlin-script-runtime.jar", ":kotlin-tooling-core.jar", ' in build_file, build_file)
+    asserts.true(env, 'libraries = [":kotlin-build-tools-cri-impl.jar", ":kotlin-compiler-runner.jar", ":kotlin-daemon-client.jar", ":kotlin-stdlib.jar", ":kotlin-reflect.jar", ":kotlin-script-runtime.jar", ":kotlin-tooling-core.jar", ' in build_file, build_file)
     asserts.true(env, "jdeps-gen-embeddable" in build_file, build_file)
     asserts.true(env, "kotlinx_coroutines_core_jvm" in build_file, build_file)
     asserts.true(env, "kotlin-compiler.jar" not in build_file, build_file)

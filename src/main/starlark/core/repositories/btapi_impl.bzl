@@ -18,6 +18,8 @@ _ARTIFACTS = [
     struct(artifact_id = "kotlin-compiler-embeddable", field = "compiler", runtime_attr = "compiler"),
     struct(artifact_id = "kotlin-annotation-processing-embeddable", field = "annotation_processing", runtime_attr = "kapt"),
     struct(artifact_id = "jvm-abi-gen", field = "jvm_abi_gen", runtime_attr = "jvm_abi_gen"),
+    struct(artifact_id = "kotlin-build-tools-cri-impl", field = "build_tools_cri_impl", runtime_attr = "libraries"),
+    struct(artifact_id = "kotlin-compiler-runner", field = "compiler_runner", runtime_attr = "libraries"),
     struct(artifact_id = "kotlin-daemon-client", field = "daemon_client", runtime_attr = "libraries"),
     struct(artifact_id = "kotlin-stdlib", field = "stdlib", runtime_attr = "libraries"),
     struct(artifact_id = "kotlin-reflect", field = "reflect", runtime_attr = "libraries"),
@@ -51,7 +53,9 @@ def _maven_artifact(artifact_id, sha256):
 def btapi_impl_version(
         version,
         build_tools_impl_sha256,
+        build_tools_cri_impl_sha256,
         compiler_sha256,
+        compiler_runner_sha256,
         annotation_processing_sha256,
         jvm_abi_gen_sha256,
         stdlib_sha256,
@@ -63,7 +67,7 @@ def btapi_impl_version(
 
     The record is versioned by kotlin-build-tools-impl. It lists the implementation, the
     same-version embeddable compiler it loads, the two embeddable-dialect plugins of that compiler,
-    and the five libraries of the release the compiler and the implementation need. Every checksum
+    and the seven libraries of the release the compiler and the implementation need. Every checksum
     is required.
 
     The defined implementation is expected to be compatible with the Build Tools API jar from the rule_kotlin release the worker is compiled against.
@@ -72,7 +76,9 @@ def btapi_impl_version(
     Args:
         version: the release version, for example "2.4.0".
         build_tools_impl_sha256: the checksum of kotlin-build-tools-impl.
+        build_tools_cri_impl_sha256: the checksum of kotlin-build-tools-cri-impl.
         compiler_sha256: the checksum of kotlin-compiler-embeddable.
+        compiler_runner_sha256: the checksum of kotlin-compiler-runner.
         annotation_processing_sha256: the checksum of kotlin-annotation-processing-embeddable.
         jvm_abi_gen_sha256: the checksum of jvm-abi-gen.
         stdlib_sha256: the checksum of kotlin-stdlib.
@@ -89,7 +95,9 @@ def btapi_impl_version(
     sha256s = {
         "annotation_processing": annotation_processing_sha256,
         "build_tools_impl": build_tools_impl_sha256,
+        "build_tools_cri_impl": build_tools_cri_impl_sha256,
         "compiler": compiler_sha256,
+        "compiler_runner": compiler_runner_sha256,
         "daemon_client": daemon_client_sha256,
         "jvm_abi_gen": jvm_abi_gen_sha256,
         "reflect": reflect_sha256,
