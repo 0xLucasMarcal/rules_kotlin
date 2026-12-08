@@ -6,6 +6,7 @@ load(":btapi_runtime_args_tests.bzl", "btapi_runtime_args_tests")
 load(":btapi_runtime_tests.bzl", "btapi_runtime_tests")
 load(":deps_artifacts_tests.bzl", "deps_artifacts_tests")
 load(":experimental_prune_transitive_deps_tests.bzl", "experimental_prune_transitive_deps_tests")
+load(":incremental_compilation_tests.bzl", "incremental_compilation_tests")
 load(":java_plugin_flag_tests.bzl", "java_plugin_flag_tests")
 load(":jdeps_merge_inputs_tests.bzl", "jdeps_merge_inputs_tests")
 load(":jdeps_validation_tests.bzl", "jdeps_validation_tests")
@@ -20,6 +21,10 @@ btapi_runtime_args_tests(
 
 btapi_runtime_tests(
     name = "btapi_runtime_tests",
+)
+
+incremental_compilation_tests(
+    name = "incremental_compilation_tests",
 )
 
 # Only registered through --extra_toolchains by btapi_runtime_args_tests: a runtime built on the
