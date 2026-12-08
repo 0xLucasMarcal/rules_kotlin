@@ -79,6 +79,12 @@ kt_rules_test(
 )
 
 kt_rules_test(
+    name = "KotlinBtapiCompilerIncrementalTest",
+    srcs = ["jvm/KotlinBtapiCompilerIncrementalTest.java"],
+    deps = ["//src/main/kotlin/io/bazel/kotlin/compiler"],
+)
+
+kt_rules_test(
     name = "KotlinBuilderJvmBtaTest",
     srcs = ["jvm/KotlinBuilderJvmBtaTest.java"],
     data = [
@@ -260,6 +266,7 @@ test_suite(
         ":JDepsGeneratorTest",
         ":JdepsMergerTest",
         ":JvmCompilationTaskBuilderTest",
+        ":KotlinBtapiCompilerIncrementalTest",
         ":KotlinBuilderBuildTest",
         ":KotlinBuilderJvmAbiTest",
         ":KotlinBuilderJvmBasicTest",
