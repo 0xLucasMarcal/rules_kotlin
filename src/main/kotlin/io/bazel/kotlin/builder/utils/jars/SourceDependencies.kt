@@ -106,6 +106,14 @@ object SourceDependenciesFile {
     }
   }
 
+  /** Replaces the file with a record for each source. The write is not atomic. */
+  fun write(
+    path: Path,
+    dependencies: Map<String, SourceDependencies>,
+  ) {
+    Files.write(path, records(dependencies), StandardCharsets.UTF_8)
+  }
+
   /**
    * Appends a record for each source, which replaces the source's earlier records. The write is
    * not atomic.

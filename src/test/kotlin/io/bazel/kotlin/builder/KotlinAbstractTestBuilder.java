@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
@@ -77,6 +78,8 @@ abstract class KotlinAbstractTestBuilder<T> {
         String languageVersion = "";
         String jvmTarget = "";
         BtapiRuntime btapi = null;
+        boolean incrementalCompilation = false;
+        boolean incrementalCompilationOptOut = false;
 
         void reset() {
             label = "";
@@ -93,6 +96,30 @@ abstract class KotlinAbstractTestBuilder<T> {
             languageVersion = "";
             jvmTarget = "";
             btapi = null;
+            incrementalCompilation = false;
+            incrementalCompilationOptOut = false;
+        }
+
+        /** Makes this the state of a task built before, the inverse of {@link #build()}. */
+        void restore(CompilationTaskInfo info) {
+            label = info.getLabel();
+            moduleName = info.getModuleName();
+            platform = info.getPlatform();
+            ruleKind = info.getRuleKind();
+            debug.clear();
+            debug.addAll(info.getDebugList());
+            passthroughFlags.clear();
+            passthroughFlags.addAll(info.getPassthroughFlagsList());
+            strictKotlinDeps = info.getStrictKotlinDeps();
+            treatInternalAsPrivateInAbiJar = info.getTreatInternalAsPrivateInAbiJar();
+            removePrivateClassesInAbiJar = info.getRemovePrivateClassesInAbiJar();
+            apiVersion = info.getToolchainInfo().getCommon().getApiVersion();
+            coroutines = info.getToolchainInfo().getCommon().getCoroutines();
+            languageVersion = info.getToolchainInfo().getCommon().getLanguageVersion();
+            jvmTarget = info.getToolchainInfo().getJvm().getJvmTarget();
+            btapi = info.getToolchainInfo().getBtapi();
+            incrementalCompilation = info.getIncrementalCompilation();
+            incrementalCompilationOptOut = info.getIncrementalCompilationOptOut();
         }
 
         CompilationTaskInfo build() {
@@ -116,7 +143,9 @@ abstract class KotlinAbstractTestBuilder<T> {
                     removePrivateClassesInAbiJar,
                     false,
                     false,
-                    false);
+                    false,
+                    incrementalCompilation,
+                    incrementalCompilationOptOut);
         }
     }
 
@@ -146,6 +175,40 @@ abstract class KotlinAbstractTestBuilder<T> {
     abstract T buildTask();
 
     abstract CompilationTaskInfo infoOf(T task);
+
+    /** The digests Bazel would send with the task's work request, by input path. */
+    Map<String, String> inputDigests(T task) {
+        return Collections.emptyMap();
+    }
+
+    /** A task to come back to with {@link #restore}, e.g. after compiling other tasks. */
+    public static final class SavedTask {
+        private final String label;
+        private final Path instanceRoot;
+        private final Object task;
+
+        private SavedTask(String label, Path instanceRoot, Object task) {
+            this.label = label;
+            this.instanceRoot = instanceRoot;
+            this.task = task;
+        }
+    }
+
+    /** Saves the current task, which a later {@link #restore} makes current again. */
+    public final SavedTask save() {
+        return new SavedTask(label(), instanceRoot(), saveTask());
+    }
+
+    /** Makes a task saved with {@link #save} current again, with its sources and outputs. */
+    public final void restore(SavedTask saved) {
+        label = saved.label;
+        instanceRoot = saved.instanceRoot;
+        restoreTask(saved.task);
+    }
+
+    abstract Object saveTask();
+
+    abstract void restoreTask(Object task);
 
     final String label() {
         return Objects.requireNonNull(label);
@@ -216,7 +279,7 @@ abstract class KotlinAbstractTestBuilder<T> {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (PrintStream outputStream = new PrintStream(out)) {
             return operation.apply(new CompilationTaskContext(infoOf(task), outputStream,
-                    instanceRoot().toAbsolutePath() + File.separator), task);
+                    instanceRoot().toAbsolutePath() + File.separator, inputDigests(task)), task);
         } finally {
             outLines = unmodifiableList(
                     new BufferedReader(new InputStreamReader(new ByteArrayInputStream(out.toByteArray())))
